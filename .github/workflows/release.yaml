@@ -133,7 +133,9 @@ jobs:
 
       # Not a draft: the registry only lets the pull request's author mark a
       # draft ready, and the author is chainguard-bot. A module maintainer
-      # approves it instead.
+      # approves it instead. maintainer_can_modify is off: chainguard-bot is not
+      # a collaborator on the fork, and GitHub refused the request with it on
+      # ("must be a collaborator").
       - name: Open the registry pull request
         env:
           PUBLISH_TOKEN: ${{ secrets.BCR_PUBLISH_TOKEN }}
@@ -148,7 +150,7 @@ jobs:
             --arg title "${TITLE}" \
             --arg body "${BODY}" \
             --arg head "${REGISTRY_FORK%%/*}:${BRANCH}" \
-            '{title: $title, body: $body, head: $head, base: "main", maintainer_can_modify: true, draft: false}')"
+            '{title: $title, body: $body, head: $head, base: "main", maintainer_can_modify: false, draft: false}')"
 
           RESPONSE="$(mktemp)"
           CODE="$(curl --silent --location --output "${RESPONSE}" --write-out '%{http_code}' \
