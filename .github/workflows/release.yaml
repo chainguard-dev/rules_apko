@@ -1,17 +1,25 @@
-# Cut a release whenever a new tag is pushed to the repo.
-# You should use an annotated tag, like `git tag -a v1.2.3`
-# and put the release notes into the commit message for the tag.
+# Cut a patch release every Monday, then publish it to the Bazel Central
+# Registry. Dispatch with publish_tag to publish an existing tag without
+# cutting a release.
 name: Release
 
 on:
   schedule:
     - cron: '30 10 * * 1' # every Monday at 10:30 UTC
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: Existing release tag to publish to the Bazel Central Registry instead of cutting a release, e.g. v1.5.62.
+        required: false
+        type: string
 
 permissions: {}
 
 jobs:
   gh-release:
+    if: ${{ !inputs.publish_tag }}
+    outputs:
+      tag: ${{ steps.create_tag.outputs.git_tag }}
     permissions:
       id-token: write
       contents: write
@@ -43,3 +51,122 @@ jobs:
           ARCHIVE="rules_apko-$TAG.tar.gz"
           git archive --format=tar.gz --prefix=${PREFIX}/ ${{ github.sha }} > $ARCHIVE
           gh release create ${TAG} --fail-on-no-commits --target ${{ github.sha }} --generate-notes $ARCHIVE
+
+  # Opens a Bazel Central Registry pull request for the release. The entry is
+  # pushed to the registry fork with an octo-sts token (the fork's
+  # release-rules-apko policy trusts this workflow on main). BCR_PUBLISH_TOKEN,
+  # a chainguard-bot classic PAT, only opens the pull request against the
+  # registry, which no GitHub App token can do in an org that has not
+  # installed the app.
+  publish:
+    needs: gh-release
+    if: ${{ !cancelled() && (needs.gh-release.result == 'success' || inputs.publish_tag) }}
+    permissions:
+      contents: read # Read the .bcr templates and release archive at the tag
+      id-token: write # Federate with octo-sts for the registry fork
+    runs-on: ubuntu-latest
+    env:
+      TAG_NAME: ${{ inputs.publish_tag || needs.gh-release.outputs.tag }}
+      REGISTRY: bazelbuild/bazel-central-registry
+      REGISTRY_FORK: chainguard-dev/bazel-central-registry
+    steps:
+      - uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG_NAME }}
+          path: this
+          persist-credentials: false
+
+      - name: Checkout the registry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.REGISTRY }}
+          path: bazel-central-registry
+          persist-credentials: false
+
+      - name: Write the module version
+        run: echo "VERSION=${TAG_NAME#v}" >> "${GITHUB_ENV}"
+
+      # Attestations are off: the release is published before this job runs,
+      # and they can only be attached to a draft release.
+      - name: Create the registry entry
+        id: entry
+        uses: bazel-contrib/publish-to-bcr@1ae09341a6014e9bea052879c42392ac6b8b632c # v1.7.0
+        with:
+          tag: ${{ env.TAG_NAME }}
+          module-version: ${{ env.VERSION }}
+          local-registry: bazel-central-registry
+          templates-dir: this/.bcr
+
+      - name: Get a token for the registry fork
+        id: fork-token
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          scope: chainguard-dev/bazel-central-registry
+          identity: release-rules-apko
+
+      - name: Push the entry to the registry fork
+        id: push
+        working-directory: bazel-central-registry
+        env:
+          FORK_TOKEN: ${{ steps.fork-token.outputs.token }}
+          MODULE_NAMES: ${{ steps.entry.outputs.module-names }}
+          SHORT_DESCRIPTION: ${{ steps.entry.outputs.short-description }}
+        run: |
+          set -o errexit -o nounset -o pipefail
+
+          git remote add authed-fork "https://x-access-token:${FORK_TOKEN}@github.com/${REGISTRY_FORK}.git"
+
+          BRANCH="${MODULE_NAMES}-${TAG_NAME}"
+          git checkout -b "${BRANCH}"
+          git add .
+          git -c "user.name=github-actions[bot]" \
+            -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "${SHORT_DESCRIPTION}"
+          git push --force authed-fork "${BRANCH}"
+
+          echo "branch=${BRANCH}" >> "${GITHUB_OUTPUT}"
+
+      # Not a draft: the registry only lets the pull request's author mark a
+      # draft ready, and the author is chainguard-bot. A module maintainer
+      # approves it instead.
+      - name: Open the registry pull request
+        env:
+          PUBLISH_TOKEN: ${{ secrets.BCR_PUBLISH_TOKEN }}
+          BRANCH: ${{ steps.push.outputs.branch }}
+          TITLE: ${{ steps.entry.outputs.short-description }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -o errexit -o nounset -o pipefail
+
+          BODY="$(printf 'Release: https://github.com/%s/releases/tag/%s\n\n_Automated by [Publish to BCR](https://github.com/bazel-contrib/publish-to-bcr)_' "${REPOSITORY}" "${TAG_NAME}")"
+          REQUEST="$(jq --null-input \
+            --arg title "${TITLE}" \
+            --arg body "${BODY}" \
+            --arg head "${REGISTRY_FORK%%/*}:${BRANCH}" \
+            '{title: $title, body: $body, head: $head, base: "main", maintainer_can_modify: true, draft: false}')"
+
+          RESPONSE="$(mktemp)"
+          CODE="$(curl --silent --location --output "${RESPONSE}" --write-out '%{http_code}' \
+            --request POST \
+            --header 'Accept: application/vnd.github+json' \
+            --header "Authorization: Bearer ${PUBLISH_TOKEN}" \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            --data "${REQUEST}" \
+            "https://api.github.com/repos/${REGISTRY}/pulls")"
+
+          if [[ "${CODE}" == 201 ]]; then
+            URL="$(jq --raw-output .html_url <"${RESPONSE}")"
+            echo "Opened ${URL}"
+            echo "${URL}" >> "${GITHUB_STEP_SUMMARY}"
+          elif [[ "${CODE}" == 422 && "$(jq --raw-output '.errors[0].message // ""' <"${RESPONSE}")" == *"already exists"* ]]; then
+            echo "A pull request for ${BRANCH} already exists."
+          else
+            echo "Opening the pull request failed with status ${CODE}:"
+            cat "${RESPONSE}"
+            exit 1
+          fi
