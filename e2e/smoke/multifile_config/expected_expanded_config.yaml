@@ -1,6 +1,6 @@
 contents:
     repositories:
-        - https://dl-cdn.alpinelinux.org/alpine/v3.21/main
+        - https://packages.wolfi.dev/os
     packages:
         - busybox
 cmd: /bin/sh -l

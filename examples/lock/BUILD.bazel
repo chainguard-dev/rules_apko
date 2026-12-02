@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_apko//apko:defs.bzl", "apko_image")
 
-# An example demonstrating how to use alpine packages with a lock file.
+# An example demonstrating how to use Wolfi packages with a lock file.
 # See MODULE.bazel for how apko.lock.json is translated to @examples_lock//:contents
 apko_image(
     name = "lock",

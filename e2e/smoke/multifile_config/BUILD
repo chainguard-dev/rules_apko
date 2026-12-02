@@ -32,6 +32,9 @@ apko_lock(
     name = "lock_from_generated_config",
     args = [
         "--log-level=debug",  # illustration that you can pass args to the executables (bazel run) rules
+        # The config lists no keyring, so show_config can expand it offline.
+        # The lock still needs the Wolfi key to verify the index.
+        "--keyring-append=https://packages.wolfi.dev/os/wolfi-signing.rsa.pub",
     ],
     config = ":final_config",
     lockfile_name = "apko.generated.lock.json",
