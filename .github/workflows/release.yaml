@@ -114,6 +114,7 @@ jobs:
         working-directory: bazel-central-registry
         env:
           FORK_TOKEN: ${{ steps.fork-token.outputs.token }}
+          PUBLISH_TOKEN: ${{ secrets.BCR_PUBLISH_TOKEN }}
           MODULE_NAMES: ${{ steps.entry.outputs.module-names }}
           SHORT_DESCRIPTION: ${{ steps.entry.outputs.short-description }}
         run: |
@@ -123,9 +124,20 @@ jobs:
 
           BRANCH="${MODULE_NAMES}-${TAG_NAME}"
           git checkout -b "${BRANCH}"
+          # Commit as the account behind BCR_PUBLISH_TOKEN (chainguard-bot), not
+          # github-actions[bot]: the registry's cla/google check needs a commit
+          # author with a Google CLA, and github-actions[bot] has none.
+          AUTHOR="$(curl --silent --show-error --fail \
+            --header 'Accept: application/vnd.github+json' \
+            --header "Authorization: Bearer ${PUBLISH_TOKEN}" \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            https://api.github.com/user)"
+          AUTHOR_LOGIN="$(jq --raw-output .login <<<"${AUTHOR}")"
+          AUTHOR_ID="$(jq --raw-output .id <<<"${AUTHOR}")"
+
           git add .
-          git -c "user.name=github-actions[bot]" \
-            -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" \
+          git -c "user.name=${AUTHOR_LOGIN}" \
+            -c "user.email=${AUTHOR_ID}+${AUTHOR_LOGIN}@users.noreply.github.com" \
             commit -m "${SHORT_DESCRIPTION}"
           git push --force authed-fork "${BRANCH}"
 
@@ -133,9 +145,9 @@ jobs:
 
       # Not a draft: the registry only lets the pull request's author mark a
       # draft ready, and the author is chainguard-bot. A module maintainer
-      # approves it instead. maintainer_can_modify is off: chainguard-bot is not
-      # a collaborator on the fork, and GitHub refused the request with it on
-      # ("must be a collaborator").
+      # approves it instead. GitHub only lets chainguard-bot open a pull request
+      # from the fork while it is a collaborator there (it has push, through
+      # chainguard-dev/infra github-iac), and maintainer_can_modify stays off.
       - name: Open the registry pull request
         env:
           PUBLISH_TOKEN: ${{ secrets.BCR_PUBLISH_TOKEN }}
