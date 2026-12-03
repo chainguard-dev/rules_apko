@@ -37,6 +37,7 @@ apko_lock(
         "--keyring-append=https://packages.wolfi.dev/os/wolfi-signing.rsa.pub",
     ],
     config = ":final_config",
+    generate_test = True,  # generates lock_from_generated_config_test, which fails when the lock is stale.
     lockfile_name = "apko.generated.lock.json",
     visibility = ["//visibility:private"],  # illustration that you can control visibility.
 )
