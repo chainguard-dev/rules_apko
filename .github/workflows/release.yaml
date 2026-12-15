@@ -124,20 +124,20 @@ jobs:
 
           BRANCH="${MODULE_NAMES}-${TAG_NAME}"
           git checkout -b "${BRANCH}"
-          # Commit as the account behind BCR_PUBLISH_TOKEN (chainguard-bot), not
-          # github-actions[bot]: the registry's cla/google check needs a commit
-          # author with a Google CLA, and github-actions[bot] has none.
+          # Commit as the account behind BCR_PUBLISH_TOKEN (chainguard-bot), with
+          # its verified address github-automation@chainguard.dev: the registry's
+          # cla/google check matches the commit author email against the
+          # contributors on Chainguard's Google corporate CLA.
           AUTHOR="$(curl --silent --show-error --fail \
             --header 'Accept: application/vnd.github+json' \
             --header "Authorization: Bearer ${PUBLISH_TOKEN}" \
             --header 'X-GitHub-Api-Version: 2022-11-28' \
             https://api.github.com/user)"
           AUTHOR_LOGIN="$(jq --raw-output .login <<<"${AUTHOR}")"
-          AUTHOR_ID="$(jq --raw-output .id <<<"${AUTHOR}")"
 
           git add .
           git -c "user.name=${AUTHOR_LOGIN}" \
-            -c "user.email=${AUTHOR_ID}+${AUTHOR_LOGIN}@users.noreply.github.com" \
+            -c "user.email=github-automation@chainguard.dev" \
             commit -m "${SHORT_DESCRIPTION}"
           git push --force authed-fork "${BRANCH}"
 
