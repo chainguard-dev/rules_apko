@@ -2,12 +2,6 @@
   "homepage": "https://github.com/chainguard-dev/rules_apko",
   "maintainers": [
     {
-      "email": "alex@aspect.dev",
-      "github": "alexeagle",
-      "name": "Alex Eagle",
-      "github_user_id": 47395
-    },
-    {
       "email": "sahin@aspect.dev",
       "github": "thesayyn",
       "name": "Şahin Yort",
